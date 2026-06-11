@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { ChevronLeft } from 'lucide-react'
 import api from '@/lib/api'
+import { captureEvent } from '@/lib/analytics'
 
 // ── Shared components ─────────────────────────────────────────────────────────
 
@@ -289,6 +290,7 @@ export default function IntakeWizardPage() {
       .then(res => {
         if (res.data.submitted) { router.replace(`/intake/${slug}/${token}/done`); return }
         setSessionInfo(res.data)
+        captureEvent('intake_started', { slug, service_name: res.data.service?.name })
         setPageLoading(false)
       })
       .catch(() => { setError('This intake link is invalid or has expired.'); setPageLoading(false) })
@@ -305,6 +307,11 @@ export default function IntakeWizardPage() {
         preferred_duration_hours: data.preferred_duration_hours ? parseFloat(data.preferred_duration_hours) : null,
       }
       const res = await api.post(`/intake/${token}/submit`, payload)
+      captureEvent('intake_submitted', {
+        slug,
+        service_name: res.data.service_name,
+        complexity_score: res.data.estimate?.complexity_score,
+      })
       localStorage.setItem(`untangle_result_${token}`, JSON.stringify(res.data))
       router.push(`/intake/${slug}/${token}/done`)
     } catch (err) {

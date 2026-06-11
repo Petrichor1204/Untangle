@@ -4,6 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import api from '@/lib/api'
+import { identifyUser } from '@/lib/analytics'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -48,6 +49,7 @@ export default function SignupPage() {
         role: res.data.role,
         slug: res.data.slug,
       }))
+      identifyUser(res.data.user_id, { email: form.email, role: res.data.role })
       router.push('/onboarding')
     } catch (err) {
       setError(err.response?.data?.detail || 'Registration failed. Please try again.')

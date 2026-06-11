@@ -72,6 +72,9 @@ The backend creates a `untangle.db` SQLite file automatically on first run. No s
 `.env.local` (frontend):
 ```
 NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_SENTRY_DSN=https://...                           # if unset, Sentry is disabled
+NEXT_PUBLIC_POSTHOG_KEY=phc_xxxxxxxx                         # if unset, PostHog analytics is disabled
+NEXT_PUBLIC_POSTHOG_HOST=https://us.i.posthog.com            # PostHog ingestion host
 ```
 
 Backend environment variables (all optional):
@@ -81,6 +84,9 @@ SECRET_KEY=your-secret-key-here                              # defaults to a dev
 RESEND_API_KEY=re_xxxxxxxx                                   # if unset, emails print to the console
 EMAIL_FROM=Untangle <hello@yourdomain.com>                   # must be a Resend-verified domain
 FRONTEND_URL=http://localhost:3000                           # used in email links
+SENTRY_DSN=https://...                                       # if unset, Sentry is disabled
+POSTHOG_API_KEY=phc_xxxxxxxx                                 # if unset, PostHog analytics is disabled
+POSTHOG_HOST=https://us.i.posthog.com                        # PostHog ingestion host
 ```
 
 ### Available scripts
@@ -192,6 +198,32 @@ Untangle sends four transactional emails through [Resend](https://resend.com). T
 Templates live in [`backend/email_templates.py`](backend/email_templates.py). Without `RESEND_API_KEY` set, sends are logged to the terminal instead — useful for iterating on templates locally without burning quota.
 
 The 24-hour reminder reads the prep checklist (`is_washed`, `is_detangled`, `is_product_free`) from the submitted hair profile and only nags the client about steps they actually flagged as incomplete.
+
+---
+
+## Analytics & monitoring
+
+Two complementary tools, both **env-gated and off by default** — no key set means a no-op, so local dev and tests send nothing.
+
+- **[Sentry](https://sentry.io)** — error tracking. Frontend via `instrumentation-client.js` / `sentry.server.config.js`; backend via `sentry_sdk.init` in [`backend/main.py`](backend/main.py). Answers *"what broke?"*
+- **[PostHog](https://posthog.com)** — product analytics. Answers *"what are users doing, and where do they drop off?"*
+
+PostHog is initialized for the browser in [`instrumentation-client.js`](instrumentation-client.js) and accessed through the [`lib/analytics.js`](lib/analytics.js) helper; server-side events go through [`backend/analytics.py`](backend/analytics.py). Stylists are identified by user id (matching the Sentry user context), so frontend and backend events merge onto one person. Session replay is intentionally **off** until intake-form PII is masked.
+
+Events captured:
+
+| Event | Source | Fires when |
+|---|---|---|
+| `$pageview` | Frontend | Any client-side route change |
+| `stylist_signed_up` | Backend | `POST /auth/register` succeeds |
+| `onboarding_completed` | Frontend | Stylist saves their first services |
+| `service_created` | Frontend | Stylist adds a service from the dashboard |
+| `intake_link_copied` | Frontend | Stylist copies their intake link |
+| `intake_started` | Frontend | A client opens a valid, unsubmitted intake form |
+| `intake_submitted` | Frontend | A client submits their hair profile |
+| `intake_decision_made` | Backend | `PATCH /dashboard/intakes/{token}/decision` succeeds |
+
+Two funnels worth building in the PostHog UI: **stylist activation** (`stylist_signed_up` → `onboarding_completed` → `service_created` → `intake_link_copied`) and **client intake** (`intake_started` → `intake_submitted`).
 
 ---
 

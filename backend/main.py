@@ -36,6 +36,7 @@ import schemas
 import auth
 import email_service
 import email_templates
+import analytics
 import scheduler as scheduler_module
 from estimator import estimate_complexity
 
@@ -131,6 +132,8 @@ def register(req: schemas.RegisterRequest, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(user)
+
+    analytics.capture(user.id, "stylist_signed_up", {"role": user.role})
 
     token = auth.create_access_token({"sub": user.id})
     return schemas.TokenResponse(
@@ -465,6 +468,11 @@ def update_intake_decision(
         email_service.send_email,
         session.client_email, payload["subject"], payload["html"], payload["text"],
     )
+
+    analytics.capture(user.id, "intake_decision_made", {
+        "status": session.status,
+        "price_adjusted": session.adjusted_price_min is not None,
+    })
 
     return {"ok": True, "status": session.status}
 

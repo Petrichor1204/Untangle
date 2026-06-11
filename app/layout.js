@@ -1,4 +1,5 @@
 import './globals.css'
+import { PostHogProvider } from './providers'
 
 export const metadata = {
   title: 'Untangle — Smarter Consultations for Textured-Hair Stylists',
@@ -8,7 +9,9 @@ export const metadata = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <PostHogProvider>{children}</PostHogProvider>
+      </body>
     </html>
   )
 }
