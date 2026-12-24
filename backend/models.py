@@ -16,7 +16,7 @@ class User(Base):
     email = Column(String, unique=True, nullable=False, index=True)
     password_hash = Column(String, nullable=False)
     name = Column(String, nullable=False)
-    role = Column(String, nullable=False)  # stylist | client
+    role = Column(String, nullable=False)  # stylist (clients have no accounts)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     stylist_profile = relationship("StylistProfile", back_populates="user", uselist=False)

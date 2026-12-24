@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { Clock } from 'lucide-react'
-import api from '@/lib/api'
+import api, { errorMessage } from '@/lib/api'
 
 export default function StylePickerPage() {
   const { slug } = useParams()
@@ -36,7 +36,7 @@ export default function StylePickerPage() {
       const res = await api.post(`/intake/${slug}/start`, payload)
       router.push(`/intake/${slug}/${res.data.token}`)
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not start. Please try again.')
+      setError(errorMessage(err, 'Could not start. Please try again.'))
       setSubmitting(false)
     }
   }

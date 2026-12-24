@@ -22,6 +22,28 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _claim(db, session_id: str, column, now: datetime) -> bool:
+    """Atomically mark an email as sent. Only one process can win the claim,
+    so two schedulers running at once can't both send the same email."""
+    claimed = (
+        db.query(models.IntakeSession)
+        .filter(models.IntakeSession.id == session_id, column.is_(None))
+        .update({column: now}, synchronize_session=False)
+    )
+    db.commit()
+    return claimed == 1
+
+
+def _release(db, session_id: str, column) -> None:
+    """Undo a claim after a failed send so the next run retries."""
+    (
+        db.query(models.IntakeSession)
+        .filter(models.IntakeSession.id == session_id)
+        .update({column: None}, synchronize_session=False)
+    )
+    db.commit()
+
+
 def send_24h_reminders() -> None:
     """Find intakes ~24h from their appointment_at and send prep reminders."""
     db = SessionLocal()
@@ -57,13 +79,16 @@ def send_24h_reminders() -> None:
                 appointment_at_human=appt_local,
                 missing_prep=missing,
             )
+            column = models.IntakeSession.reminder_sent_at
+            if not _claim(db, s.id, column, now):
+                continue
             sent = email_service.send_email(
                 s.client_email, payload["subject"], payload["html"], payload["text"],
             )
             if sent:
-                s.reminder_sent_at = now
-                db.commit()
                 logger.info("Sent 24h reminder for intake %s", s.token)
+            else:
+                _release(db, s.id, column)
     except Exception:
         logger.exception("send_24h_reminders failed")
     finally:
@@ -96,13 +121,16 @@ def send_48h_followups() -> None:
                 client_name=s.client_name or "A client",
                 token=s.token,
             )
+            column = models.IntakeSession.followup_sent_at
+            if not _claim(db, s.id, column, now):
+                continue
             sent = email_service.send_email(
                 stylist_user.email, payload["subject"], payload["html"], payload["text"],
             )
             if sent:
-                s.followup_sent_at = now
-                db.commit()
                 logger.info("Sent 48h follow-up for intake %s", s.token)
+            else:
+                _release(db, s.id, column)
     except Exception:
         logger.exception("send_48h_followups failed")
     finally:

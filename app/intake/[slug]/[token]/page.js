@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { ChevronLeft } from 'lucide-react'
-import api from '@/lib/api'
+import api, { errorMessage } from '@/lib/api'
 import { captureEvent } from '@/lib/analytics'
 
 // ── Shared components ─────────────────────────────────────────────────────────
@@ -315,7 +315,7 @@ export default function IntakeWizardPage() {
       localStorage.setItem(`untangle_result_${token}`, JSON.stringify(res.data))
       router.push(`/intake/${slug}/${token}/done`)
     } catch (err) {
-      setError(err.response?.data?.detail || 'Submission failed. Please try again.')
+      setError(errorMessage(err, 'Submission failed. Please try again.'))
       setSubmitting(false)
     }
   }

@@ -19,6 +19,8 @@ VENV_BIN="$(cd "$(dirname "$0")" && pwd)/venv/bin"
 # To use PostgreSQL: export DATABASE_URL=postgresql://user:password@localhost/untangle
 
 echo "Database: ${DATABASE_URL:-sqlite:///./untangle.db}"
+"$VENV_BIN/python" db_upgrade.py || exit 1
+
 echo "API docs will be at: http://127.0.0.1:8000/docs"
 
 "$VENV_BIN/uvicorn" main:app --reload --host 127.0.0.1 --port 8000

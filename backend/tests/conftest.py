@@ -13,6 +13,11 @@ from fastapi.testclient import TestClient
 # Keep the production DB out of test runs. main.py reads DATABASE_URL at import,
 # so set this before importing anything that touches the engine.
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+# Empty values beat backend/.env (load_dotenv doesn't override), so tests never
+# report to PostHog or Sentry.
+os.environ["POSTHOG_API_KEY"] = ""
+os.environ["SENTRY_DSN"] = ""
+os.environ["ENVIRONMENT"] = "development"
 
 from database import Base  # noqa: E402
 import email_service  # noqa: E402
@@ -66,8 +71,10 @@ def captured_emails(monkeypatch):
 @pytest.fixture
 def client(session_factory):
     """FastAPI TestClient with get_db overridden to use the in-memory DB."""
-    from main import app
+    from main import app, limiter
     from database import get_db
+
+    limiter.reset()
 
     def override_get_db():
         s = session_factory()
