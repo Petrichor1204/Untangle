@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, Clock } from 'lucide-react'
 import api, { errorMessage } from '@/lib/api'
 import { captureEvent } from '@/lib/analytics'
 
@@ -267,6 +267,89 @@ function Step4({ data, sessionInfo }) {
   )
 }
 
+// ── Unavailable service ───────────────────────────────────────────────────────
+
+// Shown when the stylist deleted the service after the client started the form.
+function ServiceUnavailable({ token, stylistSlug, stylistName, onChosen }) {
+  const [services, setServices] = useState(null) // null while loading
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const [error, setError] = useState('')
+
+  const loadServices = useCallback(() => {
+    setLoadFailed(false)
+    return api.get(`/stylist/${stylistSlug}`)
+      .then(res => setServices(res.data.services))
+      .catch(() => setLoadFailed(true))
+  }, [stylistSlug])
+
+  useEffect(() => { loadServices() }, [loadServices])
+
+  const choose = async (serviceId) => {
+    setChoosing(true)
+    setError('')
+    try {
+      const res = await api.put(`/intake/${token}/service`, { service_id: serviceId })
+      onChosen(res.data)
+    } catch (err) {
+      setError(errorMessage(err, 'Could not switch service. Please try again.'))
+      // This service may have just been deleted too, so refresh the list.
+      await loadServices()
+      setChoosing(false)
+    }
+  }
+
+  return (
+    <div>
+      <h2 className="font-display text-4xl text-warm-900 mb-3">This service is no longer available</h2>
+
+      {loadFailed ? (
+        <div className="text-sm text-warm-500">
+          <p className="mb-4">We couldn't load {stylistName}'s other services.</p>
+          <button onClick={loadServices} className="font-semibold text-warm-700 underline">Try again</button>
+        </div>
+      ) : services === null ? (
+        <p className="text-sm text-warm-400">Loading other services…</p>
+      ) : services.length === 0 ? (
+        <p className="text-sm text-warm-500">
+          {stylistName} has no other services right now. Please contact them directly.
+        </p>
+      ) : (
+        <>
+          <p className="text-sm text-warm-500 mb-6">
+            Choose another service from {stylistName} to continue. Any answers you've filled in are still here.
+          </p>
+          <div className="space-y-2.5">
+            {services.map(svc => (
+              <button
+                key={svc.id}
+                onClick={() => choose(svc.id)}
+                disabled={choosing}
+                className="w-full flex items-center justify-between p-4 rounded-2xl border-2 border-warm-100 hover:border-warm-400 bg-white text-left transition-all disabled:opacity-50"
+              >
+                <div>
+                  <div className="text-sm font-bold text-warm-900">{svc.name}</div>
+                  {svc.description && <div className="text-xs text-warm-400 mt-0.5">{svc.description}</div>}
+                </div>
+                <div className="text-right shrink-0 ml-4">
+                  <div className="text-sm font-bold text-warm-700">from ${svc.base_price}</div>
+                  <div className="flex items-center justify-end gap-1 text-xs text-warm-400">
+                    <Clock size={10} /> ~{svc.base_time_hours}h
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {error && (
+        <div className="bg-red-50 border border-red-100 text-red-600 text-sm rounded-2xl p-3 mt-6">{error}</div>
+      )}
+    </div>
+  )
+}
+
 // ── Wizard ────────────────────────────────────────────────────────────────────
 
 function canProceed(step, data) {
@@ -315,8 +398,14 @@ export default function IntakeWizardPage() {
       localStorage.setItem(`untangle_result_${token}`, JSON.stringify(res.data))
       router.push(`/intake/${slug}/${token}/done`)
     } catch (err) {
-      setError(errorMessage(err, 'Submission failed. Please try again.'))
       setSubmitting(false)
+      if (err.response?.status === 409) {
+        // The service was deleted. Clearing it shows the other services, while
+        // the answers and current step stay as they are.
+        setSessionInfo(prev => ({ ...prev, service: null }))
+        return
+      }
+      setError(errorMessage(err, 'Submission failed. Please try again.'))
     }
   }
 
@@ -352,7 +441,7 @@ export default function IntakeWizardPage() {
             <span className="font-brand text-xl text-warm-700">Untangle</span>
             {sessionInfo && (
               <span className="text-xs text-warm-400 font-medium">
-                {sessionInfo.stylist_name} · {sessionInfo.service?.name}
+                {sessionInfo.stylist_name}{sessionInfo.service && ` · ${sessionInfo.service.name}`}
               </span>
             )}
           </div>
@@ -371,6 +460,14 @@ export default function IntakeWizardPage() {
 
       {/* Content */}
       <div className="max-w-lg mx-auto px-6 py-8">
+        {!sessionInfo.service ? (
+          <ServiceUnavailable
+            token={token}
+            stylistSlug={sessionInfo.stylist_slug}
+            stylistName={sessionInfo.stylist_name}
+            onChosen={service => setSessionInfo(prev => ({ ...prev, service }))}
+          />
+        ) : (<>
         <h2 className="font-display text-4xl text-warm-900 mb-7">{STEPS[step]}</h2>
 
         {stepComponents[step]}
@@ -408,6 +505,7 @@ export default function IntakeWizardPage() {
             </button>
           )}
         </div>
+        </>)}
       </div>
     </div>
   )

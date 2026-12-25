@@ -93,6 +93,10 @@ class StartIntakeResponse(BaseModel):
     stylist_name: str
 
 
+class ChangeServiceRequest(BaseModel):
+    service_id: str
+
+
 class HairProfileSubmit(BaseModel):
     # Hair details
     length: Literal["twa", "ear", "chin", "shoulder", "armpit", "mid_back", "waist_plus"]

@@ -63,6 +63,7 @@ Endpoints marked "Stylist" need the token from register or login, sent as `Autho
 | `DELETE` | `/services/{id}` | Stylist | Delete a service |
 | `POST` | `/intake/{slug}/start` | Public | Start an intake and get its token |
 | `GET` | `/intake/{token}` | Intake link | Get basic intake details |
+| `PUT` | `/intake/{token}/service` | Intake link | Switch to another service before submitting |
 | `POST` | `/intake/{token}/submit` | Intake link | Submit the hair profile and get the estimate |
 | `GET` | `/dashboard/intakes` | Stylist | List your intakes |
 | `GET` | `/dashboard/intakes/{token}` | Stylist | Get one intake with its hair profile and estimate |

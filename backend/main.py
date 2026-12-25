@@ -320,6 +320,37 @@ def get_intake_session(token: str, db: Session = Depends(get_db)):
     }
 
 
+@app.put("/intake/{token}/service", response_model=schemas.ServiceOut)
+@limiter.limit("10/minute")
+def change_intake_service(
+    request: Request,
+    token: str,
+    req: schemas.ChangeServiceRequest,
+    db: Session = Depends(get_db),
+):
+    """Let a client pick another service, e.g. when theirs has been deleted."""
+    session = db.query(models.IntakeSession).filter(
+        models.IntakeSession.token == token
+    ).first()
+    if not session:
+        raise HTTPException(404, "Intake session not found")
+    # The estimate is based on the service, so it can't change after submitting.
+    if session.hair_profile:
+        raise HTTPException(400, "This intake has already been submitted")
+
+    # Only services from the same stylist are allowed.
+    service = db.query(models.Service).filter(
+        models.Service.id == req.service_id,
+        models.Service.stylist_id == session.stylist_id,
+    ).first()
+    if not service:
+        raise HTTPException(404, "Service not found")
+
+    session.service_id = service.id
+    db.commit()
+    return service
+
+
 @app.post("/intake/{token}/submit", response_model=schemas.IntakeSubmitResponse)
 @limiter.limit("10/minute")
 def submit_intake(
@@ -336,6 +367,10 @@ def submit_intake(
         raise HTTPException(404, "Intake session not found")
     if session.hair_profile:
         raise HTTPException(400, "This intake has already been submitted")
+    # The stylist may have deleted the service since the client started. The
+    # form page looks for this 409 and offers the stylist's other services.
+    if not session.service:
+        raise HTTPException(409, "This service is no longer available")
 
     hair = models.HairProfile(
         id=str(uuid.uuid4()),
