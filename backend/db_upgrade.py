@@ -16,6 +16,8 @@ from sqlalchemy import Engine, inspect, text
 
 load_dotenv()
 
+from database import migration_connection  # noqa: E402  needs .env loaded first
+
 BASELINE_REVISION = "b3163e2c5091"
 
 # Columns the pre-Alembic startup code added to intake_sessions over time.
@@ -52,7 +54,7 @@ def upgrade_database(engine: Engine) -> None:
     cfg = _alembic_config()
     if _adopt_legacy_database(engine, cfg):
         print(f"Adopted existing database at baseline revision {BASELINE_REVISION}")
-    with engine.begin() as conn:
+    with migration_connection(engine) as conn:
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, "head")
 

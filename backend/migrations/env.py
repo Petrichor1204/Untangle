@@ -6,7 +6,7 @@ from sqlalchemy import REAL, Engine, Float
 
 load_dotenv()
 
-from database import Base, engine  # noqa: E402
+from database import Base, engine, migration_connection  # noqa: E402
 import models  # noqa: E402,F401  registers tables on Base.metadata
 
 config = context.config
@@ -52,7 +52,7 @@ def run_migrations_online() -> None:
             context.run_migrations()
 
     if isinstance(connectable, Engine):
-        with connectable.connect() as connection:
+        with migration_connection(connectable) as connection:
             _run(connection)
     else:
         _run(connectable)
