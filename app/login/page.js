@@ -3,7 +3,8 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import api from '@/lib/api'
+import api, { errorMessage } from '@/lib/api'
+import { identifyUser } from '@/lib/analytics'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -24,9 +25,10 @@ export default function LoginPage() {
         role: res.data.role,
         slug: res.data.slug,
       }))
+      identifyUser(res.data.user_id, { email: form.email, role: res.data.role })
       router.push('/dashboard')
     } catch (err) {
-      setError(err.response?.data?.detail || 'Login failed. Check your credentials.')
+      setError(errorMessage(err, 'Login failed. Check your credentials.'))
     } finally {
       setLoading(false)
     }

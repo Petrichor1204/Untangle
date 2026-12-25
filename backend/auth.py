@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
@@ -12,9 +12,21 @@ from sqlalchemy.orm import Session
 from database import get_db
 import models
 
-SECRET_KEY = os.getenv("SECRET_KEY", "untangle-dev-secret-change-in-production")
+DEV_SECRET_KEY = "untangle-dev-secret-change-in-production"
+
+
+def load_secret_key() -> str:
+    key = os.getenv("SECRET_KEY")
+    if key:
+        return key
+    if os.getenv("ENVIRONMENT", "development") != "development":
+        raise RuntimeError("SECRET_KEY must be set when ENVIRONMENT is not 'development'")
+    return DEV_SECRET_KEY
+
+
+SECRET_KEY = load_secret_key()
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_DAYS = 30
+ACCESS_TOKEN_EXPIRE_DAYS = 7
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -29,7 +41,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 def create_access_token(data: dict) -> str:
     to_encode = data.copy()
-    to_encode["exp"] = datetime.utcnow() + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
+    to_encode["exp"] = datetime.now(timezone.utc) + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 

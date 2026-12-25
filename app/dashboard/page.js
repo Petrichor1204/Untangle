@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { Copy, Check, LogOut, ExternalLink, Clock, DollarSign, AlertTriangle, ChevronRight, Scissors, Calendar } from 'lucide-react'
 import api from '@/lib/api'
+import { captureEvent, resetUser } from '@/lib/analytics'
 
 const STATUS_STYLES = {
   pending:        'bg-amber-50 text-amber-700 border-amber-200',
@@ -43,6 +44,7 @@ export default function DashboardPage() {
   const copyLink = async () => {
     if (!intakeLink) return
     await navigator.clipboard.writeText(intakeLink)
+    captureEvent('intake_link_copied')
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -50,6 +52,7 @@ export default function DashboardPage() {
   const logout = () => {
     localStorage.removeItem('untangle_token')
     localStorage.removeItem('untangle_user')
+    resetUser()
     router.push('/')
   }
 

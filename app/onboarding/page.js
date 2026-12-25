@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Plus, Trash2, Check } from 'lucide-react'
 import api from '@/lib/api'
+import { captureEvent } from '@/lib/analytics'
 
 const DEFAULT_SERVICES = [
   { name: 'Knotless Braids', base_price: 180, base_time_hours: 5, description: '' },
@@ -57,6 +58,7 @@ export default function OnboardingPage() {
     setSaving(true)
     try {
       for (const svc of services) await api.post('/services', svc)
+      captureEvent('onboarding_completed', { service_count: services.length })
       router.push('/dashboard')
     } catch {
       setError('Could not save services. Please try again.')

@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Plus, Pencil, Trash2, Check, X } from 'lucide-react'
 import api from '@/lib/api'
+import { captureEvent } from '@/lib/analytics'
 
 const EMPTY_FORM = { name: '', base_price: '', base_time_hours: '', description: '' }
 
@@ -108,6 +109,7 @@ export default function ServicesPage() {
     setSaving(true)
     try {
       await api.post('/services', data)
+      captureEvent('service_created', { from: 'dashboard' })
       setShowAdd(false)
       await load()
     } finally {

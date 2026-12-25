@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, field_validator
-from typing import Optional, List
+from pydantic import BaseModel, EmailStr, Field, field_validator
+from typing import Literal, Optional, List
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -10,8 +10,8 @@ class RegisterRequest(BaseModel):
     name: str
     email: EmailStr
     password: str
-    role: str               # "stylist" | "client"
-    slug: Optional[str] = None      # required when role == "stylist"
+    role: Literal["stylist"] = "stylist"
+    slug: str
     location: Optional[str] = None
 
     @field_validator("password")
@@ -46,15 +46,15 @@ class TokenResponse(BaseModel):
 
 class ServiceCreate(BaseModel):
     name: str
-    base_price: float
-    base_time_hours: float
+    base_price: float = Field(ge=0)
+    base_time_hours: float = Field(gt=0)
     description: Optional[str] = None
 
 
 class ServiceUpdate(BaseModel):
     name: Optional[str] = None
-    base_price: Optional[float] = None
-    base_time_hours: Optional[float] = None
+    base_price: Optional[float] = Field(default=None, ge=0)
+    base_time_hours: Optional[float] = Field(default=None, gt=0)
     description: Optional[str] = None
 
 
@@ -93,26 +93,30 @@ class StartIntakeResponse(BaseModel):
     stylist_name: str
 
 
+class ChangeServiceRequest(BaseModel):
+    service_id: str
+
+
 class HairProfileSubmit(BaseModel):
     # Hair details
-    length: str
-    density: str
-    porosity: str
-    thickness: str
-    condition: str
+    length: Literal["twa", "ear", "chin", "shoulder", "armpit", "mid_back", "waist_plus"]
+    density: Literal["low", "medium", "high"]
+    porosity: Literal["low", "medium", "high", "unsure"]
+    thickness: Literal["fine", "medium", "coarse"]
+    condition: Literal["healthy", "dry", "damaged", "transitioning"]
     # Hair history
-    last_relaxer: str
-    last_color: str
-    last_heat: str
+    last_relaxer: Literal["never", "lt_6mo", "6_12mo", "gt_1yr"]
+    last_color: Literal["never", "lt_3mo", "3_6mo", "gt_6mo"]
+    last_heat: Literal["this_week", "this_month", "this_year", "rarely"]
     has_breakage: bool
     # Preparation
     is_washed: bool
     is_detangled: bool
     is_product_free: bool
     # Goals
-    style_inspiration: Optional[str] = None
-    preferred_duration_hours: Optional[float] = None
-    scalp_issues: Optional[str] = None
+    style_inspiration: Optional[str] = Field(default=None, max_length=2000)
+    preferred_duration_hours: Optional[float] = Field(default=None, gt=0)
+    scalp_issues: Optional[str] = Field(default=None, max_length=2000)
 
 
 class EstimateOut(BaseModel):
@@ -134,10 +138,10 @@ class IntakeSubmitResponse(BaseModel):
 # ── Decision ──────────────────────────────────────────────────────────────────
 
 class DecisionRequest(BaseModel):
-    status: str  # confirmed | rescheduled | prep_requested | reviewed
+    status: Literal["pending", "reviewed", "confirmed", "rescheduled", "prep_requested"]
     stylist_note: Optional[str] = None
-    adjusted_price_min: Optional[float] = None
-    adjusted_price_max: Optional[float] = None
+    adjusted_price_min: Optional[float] = Field(default=None, ge=0)
+    adjusted_price_max: Optional[float] = Field(default=None, ge=0)
 
 
 # ── Profile management ────────────────────────────────────────────────────────

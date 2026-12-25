@@ -25,50 +25,46 @@ if _sentry_dsn:
         # bodies (including passwords on /auth/login) to Sentry.
         send_default_pii=False,
     )
-from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks
+from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from fastapi.responses import JSONResponse
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
-from database import engine, get_db, Base
+from database import get_db
 import models
 import schemas
 import auth
 import email_service
 import email_templates
+import analytics
 import scheduler as scheduler_module
 from estimator import estimate_complexity
-
-# Create all tables on startup
-Base.metadata.create_all(bind=engine)
-
-# SQLite-safe migrations for new nullable columns
-def _run_migrations():
-    with engine.connect() as conn:
-        for col, defn in [
-            ("stylist_note", "TEXT"),
-            ("adjusted_price_min", "REAL"),
-            ("adjusted_price_max", "REAL"),
-            ("appointment_at", "DATETIME"),
-            ("reminder_sent_at", "DATETIME"),
-            ("followup_sent_at", "DATETIME"),
-        ]:
-            try:
-                conn.execute(text(f"ALTER TABLE intake_sessions ADD COLUMN {col} {defn}"))
-                conn.commit()
-            except Exception:
-                pass  # Column already exists
-
-_run_migrations()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    scheduler_module.start_scheduler()
+    # Only one process should run the email jobs; set RUN_SCHEDULER=false on the rest.
+    if os.getenv("RUN_SCHEDULER", "true").lower() != "false":
+        scheduler_module.start_scheduler()
     yield
 
 
 app = FastAPI(title="Untangle API", version="2.0.0", lifespan=lifespan)
+
+# Keyed on the connecting IP. Behind a proxy this needs the forwarded client IP instead.
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+
+
+@app.exception_handler(RateLimitExceeded)
+def rate_limited(_: Request, __: RateLimitExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Too many requests. Please wait a minute and try again."},
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -95,18 +91,16 @@ def health():
 # ── Auth ──────────────────────────────────────────────────────────────────────
 
 @app.post("/auth/register", response_model=schemas.TokenResponse)
-def register(req: schemas.RegisterRequest, db: Session = Depends(get_db)):
+@limiter.limit("5/minute")
+def register(request: Request, req: schemas.RegisterRequest, db: Session = Depends(get_db)):
     if db.query(models.User).filter(models.User.email == req.email).first():
         raise HTTPException(400, "Email already registered")
 
-    if req.role == "stylist":
-        if not req.slug:
-            raise HTTPException(400, "A URL slug is required for stylist accounts")
-        slug = req.slug.lower().strip()
-        if not slug.replace("-", "").isalnum():
-            raise HTTPException(400, "Slug may only contain letters, numbers, and hyphens")
-        if db.query(models.StylistProfile).filter(models.StylistProfile.slug == slug).first():
-            raise HTTPException(400, "That URL slug is already taken")
+    slug = req.slug.lower().strip()
+    if not slug or not slug.replace("-", "").isalnum():
+        raise HTTPException(400, "Slug may only contain letters, numbers, and hyphens")
+    if db.query(models.StylistProfile).filter(models.StylistProfile.slug == slug).first():
+        raise HTTPException(400, "That URL slug is already taken")
 
     user = models.User(
         id=str(uuid.uuid4()),
@@ -118,19 +112,16 @@ def register(req: schemas.RegisterRequest, db: Session = Depends(get_db)):
     db.add(user)
     db.flush()
 
-    stylist_slug = None
-    if req.role == "stylist":
-        profile = models.StylistProfile(
-            id=str(uuid.uuid4()),
-            user_id=user.id,
-            slug=slug,
-            location=req.location,
-        )
-        db.add(profile)
-        stylist_slug = slug
-
+    db.add(models.StylistProfile(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        slug=slug,
+        location=req.location,
+    ))
     db.commit()
     db.refresh(user)
+
+    analytics.capture(user.id, "stylist_signed_up", {"role": user.role})
 
     token = auth.create_access_token({"sub": user.id})
     return schemas.TokenResponse(
@@ -138,12 +129,13 @@ def register(req: schemas.RegisterRequest, db: Session = Depends(get_db)):
         user_id=user.id,
         name=user.name,
         role=user.role,
-        slug=stylist_slug,
+        slug=slug,
     )
 
 
 @app.post("/auth/login", response_model=schemas.TokenResponse)
-def login(req: schemas.LoginRequest, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def login(request: Request, req: schemas.LoginRequest, db: Session = Depends(get_db)):
     user = db.query(models.User).filter(models.User.email == req.email).first()
     if not user or not auth.verify_password(req.password, user.password_hash):
         raise HTTPException(401, "Invalid email or password")
@@ -270,7 +262,13 @@ def update_own_profile(
 # ── Intake ────────────────────────────────────────────────────────────────────
 
 @app.post("/intake/{slug}/start", response_model=schemas.StartIntakeResponse)
-def start_intake(slug: str, req: schemas.StartIntakeRequest, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def start_intake(
+    request: Request,
+    slug: str,
+    req: schemas.StartIntakeRequest,
+    db: Session = Depends(get_db),
+):
     profile = db.query(models.StylistProfile).filter(
         models.StylistProfile.slug == slug
     ).first()
@@ -322,8 +320,41 @@ def get_intake_session(token: str, db: Session = Depends(get_db)):
     }
 
 
+@app.put("/intake/{token}/service", response_model=schemas.ServiceOut)
+@limiter.limit("10/minute")
+def change_intake_service(
+    request: Request,
+    token: str,
+    req: schemas.ChangeServiceRequest,
+    db: Session = Depends(get_db),
+):
+    """Let a client pick another service, e.g. when theirs has been deleted."""
+    session = db.query(models.IntakeSession).filter(
+        models.IntakeSession.token == token
+    ).first()
+    if not session:
+        raise HTTPException(404, "Intake session not found")
+    # The estimate is based on the service, so it can't change after submitting.
+    if session.hair_profile:
+        raise HTTPException(400, "This intake has already been submitted")
+
+    # Only services from the same stylist are allowed.
+    service = db.query(models.Service).filter(
+        models.Service.id == req.service_id,
+        models.Service.stylist_id == session.stylist_id,
+    ).first()
+    if not service:
+        raise HTTPException(404, "Service not found")
+
+    session.service_id = service.id
+    db.commit()
+    return service
+
+
 @app.post("/intake/{token}/submit", response_model=schemas.IntakeSubmitResponse)
+@limiter.limit("10/minute")
 def submit_intake(
+    request: Request,
     token: str,
     req: schemas.HairProfileSubmit,
     background_tasks: BackgroundTasks,
@@ -336,6 +367,10 @@ def submit_intake(
         raise HTTPException(404, "Intake session not found")
     if session.hair_profile:
         raise HTTPException(400, "This intake has already been submitted")
+    # The stylist may have deleted the service since the client started. The
+    # form page looks for this 409 and offers the stylist's other services.
+    if not session.service:
+        raise HTTPException(409, "This service is no longer available")
 
     hair = models.HairProfile(
         id=str(uuid.uuid4()),
@@ -465,6 +500,11 @@ def update_intake_decision(
         email_service.send_email,
         session.client_email, payload["subject"], payload["html"], payload["text"],
     )
+
+    analytics.capture(user.id, "intake_decision_made", {
+        "status": session.status,
+        "price_adjusted": session.adjusted_price_min is not None,
+    })
 
     return {"ok": True, "status": session.status}
 

@@ -283,3 +283,86 @@ def test_48h_followup_skips_intake_client_never_submitted(db, session_factory, m
 
     scheduler_module.send_48h_followups()
     assert captured_emails == []
+
+
+# ── Claiming ──────────────────────────────────────────────────────────────────
+
+def _reminder_session(db):
+    profile = _make_stylist(db)
+    svc = _make_service(db, profile.id)
+    session = models.IntakeSession(
+        id=str(uuid.uuid4()),
+        token=str(uuid.uuid4()),
+        stylist_id=profile.id,
+        service_id=svc.id,
+        client_name="Jordan",
+        client_email="jordan@example.com",
+        appointment_at=_utcnow() + timedelta(hours=24),
+        status="confirmed",
+    )
+    db.add(session)
+    db.flush()
+    _make_hair_profile(db, session.id)
+    db.commit()
+    return session.id
+
+
+def test_claim_succeeds_only_once(db, session_factory):
+    """Two scheduler processes racing for the same email: only one wins."""
+    session_id = _reminder_session(db)
+    column = models.IntakeSession.reminder_sent_at
+
+    first, second = session_factory(), session_factory()
+    try:
+        assert scheduler_module._claim(first, session_id, column, _utcnow()) is True
+        assert scheduler_module._claim(second, session_id, column, _utcnow()) is False
+    finally:
+        first.close()
+        second.close()
+
+
+def test_reminder_already_claimed_elsewhere_is_skipped(db, session_factory, monkeypatch, captured_emails):
+    _patch_scheduler_session(monkeypatch, session_factory)
+    session_id = _reminder_session(db)
+
+    real_claim = scheduler_module._claim
+
+    def claim_after_rival(db_, sid, column, now):
+        rival = session_factory()
+        try:
+            real_claim(rival, sid, column, now)
+        finally:
+            rival.close()
+        return real_claim(db_, sid, column, now)
+
+    monkeypatch.setattr(scheduler_module, "_claim", claim_after_rival)
+    scheduler_module.send_24h_reminders()
+
+    assert captured_emails == []
+    db.expire_all()
+    assert db.get(models.IntakeSession, session_id).reminder_sent_at is not None
+
+
+def test_failed_send_is_retried_next_run(db, session_factory, monkeypatch):
+    _patch_scheduler_session(monkeypatch, session_factory)
+    session_id = _reminder_session(db)
+
+    results = iter([False, True])
+    attempts = []
+
+    def flaky_send(to, subject, html, text=None):
+        attempts.append(to)
+        return next(results)
+
+    monkeypatch.setattr(scheduler_module.email_service, "send_email", flaky_send)
+
+    scheduler_module.send_24h_reminders()
+    db.expire_all()
+    assert db.get(models.IntakeSession, session_id).reminder_sent_at is None
+
+    scheduler_module.send_24h_reminders()
+    db.expire_all()
+    assert db.get(models.IntakeSession, session_id).reminder_sent_at is not None
+
+    scheduler_module.send_24h_reminders()
+    assert len(attempts) == 2
